@@ -150,6 +150,37 @@ def get_patch_number() -> str:
         return ""
 
 
+def count_entry_changes(commit_hash: str) -> tuple[int, int, int] | None:
+    """Vergleicht die Einträge in live/global.ini mit dem Stand vor dem Commit.
+
+    Returns:
+        tuple[int, int, int] | None: (geändert, neu, gelöscht) oder None bei Fehler
+    """
+
+    def read_entries(revision: str) -> dict[str, str]:
+        result = subprocess.run(
+            ["git", "show", f"{revision}:live/global.ini"],
+            capture_output=True,
+            encoding="utf-8-sig",
+            check=True,
+        )
+        pairs = (
+            line.split("=", 1) for line in result.stdout.split("\n") if "=" in line
+        )
+        # ",P" ist nur ein Zusatz am Schlüssel, kein eigener Eintrag
+        return {key.removesuffix(",P"): value for key, value in pairs}
+
+    try:
+        old = read_entries(f"{commit_hash}~1")
+        new = read_entries(commit_hash)
+    except Exception as e:
+        logger.error(f"Fehler beim Zählen der geänderten Einträge: {e}")
+        return None
+
+    changed = sum(old[key] != new[key] for key in old.keys() & new.keys())
+    return changed, len(new.keys() - old.keys()), len(old.keys() - new.keys())
+
+
 def get_commit_url() -> tuple[str, str]:
     """Erstellt die URL zum letzten Commit für live/global.ini.
 
@@ -305,8 +336,17 @@ def main():
         f"{patch_number}"
     )
 
+    counts = count_entry_changes(commit_hash) if commit_hash else None
+    if counts:
+        changed, added, removed = counts
+        message += (
+            f"\nGeänderte Einträge: {changed}"
+            f"\nNeue Einträge: {added}"
+            f"\nGelöschte Einträge: {removed}"
+        )
+
     if commit_url and commit_hash:
-        message += f"\n\nAlle Änderungen zum Update: [#{commit_hash}]({commit_url})"
+        message += f"\n\nÄnderungen zum Update: [#{commit_hash}]({commit_url})"
 
     message += "\n<:kofi:1319086302116708444> An SCDL-Team spenden: [ko-fi.com/scdeutsch](https://ko-fi.com/scdeutsch)"
 
